@@ -106,7 +106,12 @@ jobs:
            for role in ['owner','ipad','customer']:
             c=browser.new_context(viewport={'width':1440,'height':900});c.route('**/*',local);page=c.new_page();page.goto(base+f'guide.html?role={role}')
             def guide():
-             for n in range(page.locator('[data-index]').count()):page.locator(f'[data-index="{n}"]').click();assert page.locator('.iz-guide-detail h2').inner_text() in page.locator(f'[data-index="{n}"]').inner_text()
+             for n in range(page.locator('[data-index]').count()):
+              item=page.locator(f'[data-index="{n}"]');item.click()
+              heading=page.locator('.iz-guide-detail > h2:first-child');assert heading.count()==1
+              assert heading.inner_text()==item.inner_text().split('. ',1)[1]
+              assert item.get_attribute('aria-pressed')=='true'
+              faq=page.locator('.iz-guide-detail').get_by_role('heading',name='よくある質問',exact=True);assert faq.count()==1 and faq.is_visible()
              return {'items':page.locator('[data-index]').count()}
             test(f'guide-{role}',guide)
             page.goto(base+f'r13c-izakaya-manual.html?role={role}');page.evaluate('window.printCount=0;window.print=()=>window.printCount++')
