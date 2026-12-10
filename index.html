@@ -6,6 +6,7 @@
 
   <title>居酒屋DPRO 予約｜公開操作デモ</title>
 
+  <script src="./izakaya-public-demo-r1.js?v=R13C"></script>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
 
@@ -129,7 +130,8 @@
 
 <meta name="robots" content="noindex,nofollow,noarchive">
 <link rel="canonical" href="https://dpro-shop.com/systems/izakaya">
-<script src="./izakaya-public-demo-r1.js?v=1"></script>
+
+<link rel="stylesheet" href="r13c-izakaya-support.css?v=1">
 </head>
 
 <body class="bg-stone-100 text-slate-800 min-h-screen pb-24 izakaya-operation-demo-page izakaya-operation-customer">
@@ -344,7 +346,8 @@
       </div>
     </section>
 
-  </main>
+  <footer class="iz-support-footer" aria-label="操作支援"><button type="button" id="iz-operation-support" class="iz-support-entry">操作サポート</button></footer>
+    </main>
 
 
   <div id="reservation-confirm-modal" class="hidden fixed inset-0 z-[160] modal-bg p-4 overflow-y-auto">
@@ -1683,5 +1686,7 @@
         .replaceAll("\r", "");
     }
   </script>
+<script src="r13c-izakaya-content.js?v=1"></script>
+<script src="r13c-izakaya-support.js?v=1" data-role="customer"></script>
 </body>
 </html>

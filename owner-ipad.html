@@ -6,6 +6,7 @@
 
   <title>居酒屋DPRO iPad営業ボード｜公開操作デモ</title>
 
+  <script src="./izakaya-public-demo-r1.js?v=R13C"></script>
   <script src="https://cdn.tailwindcss.com"></script>
 
   <style>
@@ -172,7 +173,8 @@
 
 <meta name="robots" content="noindex,nofollow,noarchive">
 <link rel="canonical" href="https://dpro-shop.com/systems/izakaya">
-<script src="./izakaya-public-demo-r1.js?v=1"></script>
+
+<link rel="stylesheet" href="r13c-izakaya-support.css?v=1">
 </head>
 
 <body class="text-stone-800 min-h-screen safe-bottom izakaya-operation-demo-page izakaya-operation-ipad">
@@ -278,6 +280,7 @@
             <button id="tab-ready" onclick="setTab('ready')" class="tab-btn">来店準備</button>
             <button id="tab-notifications" onclick="setTab('notifications')" class="tab-btn">通知</button>
             <button id="tab-history" onclick="setTab('history')" class="tab-btn">履歴</button>
+            <button type="button" id="iz-operation-support" class="iz-support-entry">操作サポート</button>
           </div>
         </div>
       </section>
@@ -1100,5 +1103,7 @@
         .replaceAll("\r", "");
     }
   </script>
+<script src="r13c-izakaya-content.js?v=1"></script>
+<script src="r13c-izakaya-support.js?v=1" data-role="ipad"></script>
 </body>
 </html>
