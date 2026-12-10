@@ -1,0 +1,151 @@
+name: IZAKAYA R13C final public QA
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/dpro-izakaya-r13c-public-qa.yml'
+permissions:
+  contents: read
+jobs:
+  public-qa:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install browser and Japanese fonts
+        run: |
+          python -m pip install playwright pymupdf
+          python -m playwright install --with-deps chromium
+          sudo apt-get update -qq
+          sudo apt-get install -y fonts-noto-cjk
+          curl --fail --location --retry 2 https://cdn.tailwindcss.com -o tailwind-cdn.js
+      - name: Verify published source and read-only health
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import hashlib,json,time,urllib.request
+          manifest={'admin.html': '1a4b2577b553f60dcc29572169a9aa24c532a165', 'guide.html': '331dc6a49896fd6599fe2c42e7e43f5801cfaa72', 'index.html': '38078474f585c24d560ca8113f54232e3856c7d3', 'izakaya-owner-demo-r2.html': 'a093d4ab9eead366f06938a040310b814908d3f8', 'izakaya-public-demo-r1.js': 'ed395975e06971fcbf1e21500ebb3d8d6851407b', 'owner-ipad.html': '531012cc3d0881c9aea539d89fd3ea90097d7f13', 'r13c-izakaya-content.js': '0233a5ce14b48ab85ea5965a365d36b5dae23b0c', 'r13c-izakaya-doc.js': '31b701b8462adf8b2c3a6a55f5a4fde081a68f54', 'r13c-izakaya-manual.html': '004d6974ca63b3cd7c7554537c60e5cb944a921a', 'r13c-izakaya-support.css': 'af51d6a0acf4236d267d9e3c6d0863acbf9c881b', 'r13c-izakaya-support.js': 'fdcce361db6199afd76b80f550782b228207badd'}
+          base='https://izakaya-liff-demo.pages.dev/'
+          out=Path('qa-evidence');out.mkdir(exist_ok=True)
+          def sha(b):return hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()
+          assert all(sha(Path(f).read_bytes())==h for f,h in manifest.items()),'checked-out source differs from tested candidate'
+          def fetch(path):
+           req=urllib.request.Request(base+path,headers={'Cache-Control':'no-cache','User-Agent':'DPRO-R13C-readonly-QA'})
+           with urllib.request.urlopen(req,timeout=15) as r:return r.read(),r.geturl(),r.status
+          for attempt in range(12):
+           evidence=[]
+           for f,h in manifest.items():
+            try:
+             b,url,status=fetch(f+'?r13c_verify=c88ba3c3a93e');actual=sha(b);evidence.append({'file':f,'expected':h,'actual':actual,'status':status,'url':url,'ok':actual==h})
+            except Exception as e:evidence.append({'file':f,'ok':False,'error':str(e)})
+           (out/'PUBLIC_SOURCE.json').write_text(json.dumps(evidence,indent=2));print('PUBLIC SOURCE',sum(x['ok'] for x in evidence),'/',len(evidence),flush=True)
+           if all(x['ok'] for x in evidence):break
+           if attempt<11:time.sleep(10)
+          assert all(x['ok'] for x in evidence),'Cloudflare public bytes not aligned with tested source'
+          try:
+           b,url,status=fetch('api/health');d=json.loads(b);keys=['ok','systemCode','environment','productionGuard','dbOk','blockingFailCount','workerVersion','databaseVersion','frontendVersion'];health={k:d.get(k) for k in keys};health['httpStatus']=status
+           (out/'PUBLIC_HEALTH.json').write_text(json.dumps(health,indent=2));print('HEALTH',json.dumps(health),flush=True)
+           assert status==200 and d.get('ok') is True and d.get('systemCode')=='IZAKAYA' and d.get('productionGuard') is True and d.get('dbOk') is True and d.get('blockingFailCount')==0
+          except Exception as e:
+           print('HEALTH FAIL',str(e),flush=True);raise
+          PY
+      - name: Published real browser QA (business API and external writes blocked)
+        run: |
+          python - <<'PY'
+          from playwright.sync_api import sync_playwright
+          from pathlib import Path
+          import json,subprocess,hashlib,fitz
+          out=Path('qa-evidence');out.mkdir(exist_ok=True)
+          results=[]
+          def test(name,fn):
+           try: d=fn();results.append({'name':name,'status':'PASS','detail':d});print('PASS',name,flush=True)
+           except Exception as e:results.append({'name':name,'status':'FAIL','detail':str(e)});print('FAIL',name,str(e)[:350],flush=True)
+          base='https://izakaya-liff-demo.pages.dev/'
+          from urllib.parse import urlsplit
+          import mimetypes
+          def local(r):
+           u=r.request.url
+           if not u.startswith(base) or r.request.method not in ('GET','HEAD'):r.abort();return
+           path=urlsplit(u).path.lstrip('/')
+           allowed=['admin.html', 'guide.html', 'index.html', 'izakaya-owner-demo-r2.html', 'izakaya-public-demo-r1.js', 'owner-ipad.html', 'r13c-izakaya-content.js', 'r13c-izakaya-doc.js', 'r13c-izakaya-manual.html', 'r13c-izakaya-support.css', 'r13c-izakaya-support.js', 'demo-guide.html', 'tutorial.html', 'dpro-tutorial-first10.js', 'dpro-release.json']
+           if path in allowed or path+'.html' in allowed or path=='':r.continue_()
+           else:r.abort()
+          with sync_playwright() as p:
+           browser=p.chromium.launch(headless=True,args=['--no-sandbox']);
+           for w,h in [(1440,900),(768,1024),(390,844),(320,720)]:
+            for role,path in [('r2','izakaya-owner-demo-r2.html'),('legacy','admin.html?embed_demo=1'),('ipad','owner-ipad.html?embed_demo=1'),('customer','index.html?embed_demo=1')]:
+             c=browser.new_context(viewport={'width':w,'height':h});external=[];mut=[];err=[]
+             def route(r):
+              u=r.request.url
+              if r.request.method not in ('GET','HEAD'):mut.append({'url':u,'method':r.request.method});r.abort()
+              elif u=='https://cdn.tailwindcss.com/' or u=='https://cdn.tailwindcss.com':r.fulfill(status=200,content_type='application/javascript',body=Path('tailwind-cdn.js').read_bytes())
+              elif not u.startswith(base):external.append(u);r.abort()
+              elif '/api/' in u:mut.append({'url':u,'method':r.request.method});r.abort()
+              else:local(r)
+             c.route('**/*',route);page=c.new_page();page.set_default_timeout(4500);page.on('pageerror',lambda e:err.append(str(e)))
+             def run():
+              page.goto(base+path);page.wait_for_timeout(80)
+              if role=='r2':page.fill('#code','1234');page.click('#loginButton');page.locator('[data-view="shop"]').click();page.fill('#shopMessage','未保存テスト');
+              entry=page.locator('#iz-operation-support');assert entry.count()==1 and entry.is_visible();assert page.locator('.iz-support-card:visible').count()==0;assert page.get_by_role('button',name='操作サポート',exact=True).count()==1;entry.click();modal=page.locator('#iz-support-modal');assert modal.is_visible();cards=modal.locator('.iz-support-card');assert cards.count()==3
+              boxes=[x.bounding_box() for x in cards.all()];assert (abs(boxes[0]['y']-boxes[2]['y'])<2 if w>650 else boxes[0]['y']<boxes[1]['y']<boxes[2]['y']),boxes
+              page.screenshot(path=str(out/f'popup-{role}-{w}.png'))
+              page.keyboard.press('Escape');assert not modal.is_visible();assert page.evaluate('document.activeElement.id')=='iz-operation-support';entry.click()
+              with c.expect_page() as pop:modal.locator('.iz-blue').click()
+              g=pop.value;g.wait_for_load_state();expected='owner' if role in ['r2','legacy'] else role;assert f'role={expected}' in g.url;assert g.locator(f'[data-role="{expected}"]').get_attribute('aria-pressed')=='true';g.close();
+              with c.expect_page() as pop:modal.locator('.iz-yellow').click()
+              g=pop.value;g.wait_for_load_state();assert f'role={expected}' in g.url;g.close();
+              modal.locator('.iz-green').click();card=page.locator('.iz-tutorial-card');assert card.is_visible();steps=[]
+              page.screenshot(path=str(out/f'tutorial-{role}-{w}.png'))
+              drag=card.locator('.iz-drag').bounding_box();page.mouse.move(drag['x']+drag['width']/2,drag['y']+drag['height']/2);page.mouse.down();page.mouse.move(drag['x']+drag['width']/2+12,drag['y']+drag['height']/2+8,steps=4);page.mouse.up()
+              card.locator('.iz-next').click();card.locator('.iz-prev').click();assert card.locator('h3').inner_text().startswith('1/');
+              for _ in range(16):
+               page.wait_for_timeout(50);title=card.locator('h3').inner_text();assert '対象が見つかりません' not in title,title
+               a=card.bounding_box();b=page.locator('.iz-tutorial-highlight').bounding_box();assert b is not None,title
+               assert a['x']>=-1 and a['y']>=-1 and a['x']+a['width']<=w+1 and a['y']+a['height']<=h+1,(title,a)
+               overlap=max(0,min(a['x']+a['width'],b['x']+b['width'])-max(a['x'],b['x']))*max(0,min(a['y']+a['height'],b['y']+b['height'])-max(a['y'],b['y']))
+               assert overlap<1,(title,overlap,a,b)
+               steps.append(title);n=card.locator('.iz-next');end=n.inner_text()=='完了';n.click();
+               if end:break
+              assert not card.is_visible();assert not mut,mut;assert not err,err
+              if role=='r2':assert page.locator('#shopMessage').input_value()=='未保存テスト';assert page.locator('#title').inner_text()=='店舗ステータス'
+              return {'steps':steps,'network_api_attempts':mut,'external_blocked':len(external),'layout_scope':'actual public static source, external and business API blocked; Tailwind CDN response staged'}
+             test(f'{role}-{w}',run);c.close()
+           # docs 3 roles, both types, actual browser print and PDF
+           for role in ['owner','ipad','customer']:
+            c=browser.new_context(viewport={'width':1440,'height':900});c.route('**/*',local);page=c.new_page();page.goto(base+f'guide.html?role={role}')
+            def guide():
+             for n in range(page.locator('[data-index]').count()):
+              item=page.locator(f'[data-index="{n}"]');item.click()
+              heading=page.locator('.iz-guide-detail > h2:first-child');assert heading.count()==1
+              assert heading.inner_text()==item.inner_text().split('. ',1)[1]
+              assert item.get_attribute('aria-pressed')=='true'
+              faq=page.locator('.iz-guide-detail').get_by_role('heading',name='よくある質問',exact=True);assert faq.count()==1 and faq.is_visible()
+             return {'items':page.locator('[data-index]').count()}
+            test(f'guide-{role}',guide)
+            page.goto(base+f'r13c-izakaya-manual.html?role={role}');page.evaluate('window.printCount=0;window.print=()=>window.printCount++')
+            for kind in ['quick','detail']:
+             def pdf():
+              page.locator(f'[data-kind="{kind}"]').click();before=page.evaluate('window.printCount');page.locator('#doc-print').click();assert page.evaluate('window.printCount')==before+1
+              f=out/f'{role}-{kind}.pdf';page.pdf(path=str(f),prefer_css_page_size=True,print_background=True);doc=fitz.open(f);assert len(doc)==1 if kind=='quick' else len(doc)>=1
+              assert all(590<pg.rect.width<600 and 835<pg.rect.height<850 and len(pg.get_text().strip())>50 for pg in doc);texts=''.join(pg.get_text() for pg in doc)
+              if kind=='detail':
+               items=page.locator('.iz-print-sheet section h3').all_text_contents();assert all(t in texts for t in items),[t for t in items if t not in texts]
+              for i,pg in enumerate(doc):pg.get_pixmap(matrix=fitz.Matrix(.9,.9)).save(out/f'{role}-{kind}-{i+1}.png')
+              return {'pages':len(doc),'print_invocations':1,'A4':True}
+             test(f'pdf-{role}-{kind}',pdf)
+            c.close()
+           browser.close()
+          (out/'QA_BROWSER.json').write_text(json.dumps(results,ensure_ascii=False,indent=2));print('TOTAL',len(results),sum(r['status']=='PASS' for r in results))
+
+          if any(r['status']!='PASS' for r in results):raise SystemExit(1)
+          PY
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: izakaya-r13c-public-evidence
+          path: qa-evidence/
+          if-no-files-found: warn
